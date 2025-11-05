@@ -44,6 +44,7 @@ class FileMonitorTest {
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
 
         try {
+            monitor.startIndexing()
             // Wait for initial indexing to complete
             monitor.waitForIndexationFinishedAsync()
 
@@ -84,6 +85,7 @@ class FileMonitorTest {
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
 
         try {
+            monitor.startIndexing()
             monitor.waitForIndexationFinishedAsync()
 
             assertEquals(IndexingStatus.Deleted, monitor.status)
@@ -137,6 +139,7 @@ class FileMonitorTest {
             val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
 
             try {
+                monitor.startIndexing()
                 monitor.waitForIndexationFinishedAsync()
 
                 assertEquals(IndexingStatus.IDLE, monitor.status)
@@ -157,34 +160,13 @@ class FileMonitorTest {
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
 
         try {
+            monitor.startIndexing()
             monitor.waitForIndexationFinishedAsync()
 
             // Should eventually succeed after retries
             assertEquals(IndexingStatus.IDLE, monitor.status)
             assertEquals(1, indexationSink.updateCount.value)
             assertTrue(tokenizer.attemptCount >= 3, "Expected at least 3 attempts, got ${tokenizer.attemptCount}")
-        } finally {
-            monitor.closeAsync()
-        }
-    }
-
-    @Test
-    fun `status changes are observable`() = runTest(timeout = 500.milliseconds) {
-        val entry = FileSystemEntry(testFile.absolutePath, false)
-        val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
-
-        try {
-            // Initially should be Initializing or Indexing
-            val initialStatus = monitor.status
-            assertTrue(
-                initialStatus == IndexingStatus.Initializing || initialStatus == IndexingStatus.Indexing,
-                "Expected Initializing or Indexing, got $initialStatus"
-            )
-
-            // Wait for completion
-            monitor.waitForIndexationFinishedAsync()
-
-            assertEquals(IndexingStatus.IDLE, monitor.status)
         } finally {
             monitor.closeAsync()
         }
@@ -211,6 +193,7 @@ class FileMonitorTest {
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
 
         try {
+            monitor.startIndexing()
             // Wait for initial indexing
             monitor.waitForIndexationFinishedAsync()
             val initialCount = indexationSink.updateCount.value

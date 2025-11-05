@@ -29,11 +29,6 @@ internal class FileMonitor(
             monitoringJob = monitoringScope.launch {
                 startMonitoring()
             }
-        } else {
-            // Non-standalone mode: do one-shot indexing
-            monitoringJob = monitoringScope.launch {
-                startIndexing()
-            }
         }
     }
 
