@@ -168,6 +168,11 @@ internal class DirectoryMonitor(
     }
 
     private suspend fun indexFile(file: File) {
+        // Skip non-text files entirely
+        if (!FileTypeDetector.isTextFile(file)) {
+            return
+        }
+
         val absolutePath = file.absolutePath
 
         // Reuse existing monitor if available, otherwise create new one

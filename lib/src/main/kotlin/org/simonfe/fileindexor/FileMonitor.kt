@@ -94,6 +94,12 @@ internal class FileMonitor(
                 return IndexingStatus.Deleted
             }
 
+            // Skip non-text files
+            if (!FileTypeDetector.isTextFile(normalizedFile)) {
+                _statusFlow.value = IndexingStatus.IDLE
+                return IndexingStatus.IDLE
+            }
+
             openFileWithRetry { inputStream ->
                 val tokens = tokenizer.Tokenize(inputStream)
                 indexationSink.ReceiveUpdatedTokens(this, tokens)

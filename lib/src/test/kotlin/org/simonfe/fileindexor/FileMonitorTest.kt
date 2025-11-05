@@ -188,6 +188,29 @@ class FileMonitorTest {
     }
 
     @Test
+    fun `skips non-text files`() = runTest(timeout = 500.milliseconds) {
+        // Create a binary file (simulated with .png extension)
+        val binaryFile = File(tempDir, "image.png")
+        binaryFile.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)) // PNG header
+
+        val entry = FileSystemEntry(binaryFile.absolutePath, false)
+        val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
+
+        try {
+            monitor.startIndexing()
+            monitor.waitForIndexationFinishedAsync()
+
+            // Binary file should not be indexed
+            assertEquals(IndexingStatus.IDLE, monitor.status)
+            assertEquals(0, indexationSink.updateCount.value)
+            assertEquals(0, indexationSink.deleteCount.value)
+        } finally {
+            monitor.closeAsync()
+            binaryFile.delete()
+        }
+    }
+
+    @Test
     fun `concurrent indexing requests are handled correctly`() = runTest(timeout = 500.milliseconds) {
         val entry = FileSystemEntry(testFile.absolutePath, false)
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)

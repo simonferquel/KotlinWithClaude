@@ -155,6 +155,29 @@ class DirectoryMonitorTest {
     }
 
     @Test
+    fun `skips non-text files in directory`() = runTest(timeout = 500.milliseconds) {
+        // Create mix of text and binary files
+        File(tempDir, "text.txt").writeText("text content")
+        File(tempDir, "code.kt").writeText("fun main() {}")
+        File(tempDir, "image.png").writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
+        File(tempDir, "binary.exe").writeBytes(byteArrayOf(0x4D, 0x5A)) // EXE header
+
+        val entry = FileSystemEntry(tempDir.absolutePath, true)
+        val monitor = DirectoryMonitor(entry, tokenizer, indexationSink)
+
+        try {
+            monitor.waitForIndexationFinishedAsync()
+
+            assertEquals(IndexingStatus.IDLE, monitor.status)
+            // Only 2 text files should be indexed
+            assertEquals(2, indexationSink.updateCount.value)
+            assertEquals(0, indexationSink.deleteCount.value)
+        } finally {
+            monitor.closeAsync()
+        }
+    }
+
+    @Test
     fun `handles empty directory`() = runTest(timeout = 500.milliseconds) {
         val entry = FileSystemEntry(tempDir.absolutePath, true)
         val monitor = DirectoryMonitor(entry, tokenizer, indexationSink)
