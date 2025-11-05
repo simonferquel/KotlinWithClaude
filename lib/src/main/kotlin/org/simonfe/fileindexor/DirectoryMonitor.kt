@@ -225,6 +225,8 @@ internal class DirectoryMonitor(
 
         // Remove the file monitor if it exists
         fileMonitors.remove(absolutePath)?.let { monitor ->
+            // reindex once so that deletion is propagated
+            monitor.startIndexing()
             monitor.closeAsync()
         }
 
