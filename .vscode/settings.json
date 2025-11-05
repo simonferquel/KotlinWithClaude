@@ -1,0 +1,22 @@
+{
+  // Git settings
+  "git.enabled": true,
+  "git.autorefresh": true,
+  "git.decorations.enabled": true,
+
+  // File associations
+  "files.associations": {
+    "*.kt": "kotlin",
+    "*.kts": "kotlin"
+  },
+
+  // Exclude build artifacts from file explorer
+  "files.exclude": {
+    "**/.gradle": true,
+    "**/build": true
+  },
+
+  // Java/Kotlin settings for Gradle
+  "java.configuration.updateBuildConfiguration": "automatic",
+  "java.compile.nullAnalysis.mode": "automatic"
+}
