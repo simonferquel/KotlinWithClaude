@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.*
 
@@ -19,6 +20,16 @@ internal class FileMonitor(
     private val ownsScope = scope == null
     private var monitoringJob: Job? = null
 
+
+    private val _statusFlow = MutableStateFlow(IndexingStatus.Initializing)
+    private var watchService: WatchService? = null
+
+    // Normalize the file path once during initialization
+    private val normalizedFile = File(entry.path).let { file ->
+        if (file.exists()) file.canonicalFile else file.absoluteFile
+    }
+    private val fileName = normalizedFile.name
+
     init {
         if (entry.isDirectory) {
             throw IllegalArgumentException("entry must be a file")
@@ -31,16 +42,6 @@ internal class FileMonitor(
             }
         }
     }
-
-    private val _statusFlow = MutableStateFlow(IndexingStatus.Initializing)
-    private var watchService: WatchService? = null
-
-    // Normalize the file path once during initialization
-    private val normalizedFile = File(entry.path).let { file ->
-        if (file.exists()) file.canonicalFile else file.absoluteFile
-    }
-    private val fileName = normalizedFile.name
-
     override val status: IndexingStatus
         get() = _statusFlow.value
 
@@ -107,6 +108,10 @@ internal class FileMonitor(
 
             _statusFlow.value = IndexingStatus.IDLE
             return IndexingStatus.IDLE
+        } catch (e: FileNotFoundException) {
+            _statusFlow.value = IndexingStatus.Deleted
+            indexationSink.ReceiveDeletedFile(this)
+            return IndexingStatus.Deleted
         } catch (e: Exception) {
             _statusFlow.value = IndexingStatus.Failed
             throw e

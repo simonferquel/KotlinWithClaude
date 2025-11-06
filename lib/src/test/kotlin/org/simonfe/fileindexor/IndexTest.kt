@@ -482,6 +482,7 @@ class IndexTest {
             override val entry: FileSystemEntry = FileSystemEntry(path, false)
             override val status: IndexingStatus = IndexingStatus.IDLE
             override suspend fun waitForIndexationFinishedAsync(): IndexingStatus = IndexingStatus.IDLE
+            override fun close() {}
         }
     }
 }

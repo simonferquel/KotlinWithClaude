@@ -9,7 +9,9 @@ import java.util.Scanner
 class BasicSeparatorTokenizer : Tokenizer{
     override fun Tokenize(input: InputStream): Flow<String> {
         val scanner = Scanner(input)
-        return scanner.asSequence().asFlow();
+        // Split on whitespace and punctuation
+        scanner.useDelimiter("[\\s\\p{Punct}]+")
+        return scanner.asSequence().asFlow()
     }
 
 }
