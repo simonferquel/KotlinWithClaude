@@ -81,7 +81,7 @@ internal class FileMonitor(
     }
 
     suspend fun startIndexing() : IndexingStatus{
-        if (_statusFlow.value != IndexingStatus.IDLE && _statusFlow.value != IndexingStatus.Initializing) {
+        if (_statusFlow.value != IndexingStatus.IDLE && _statusFlow.value != IndexingStatus.Initializing && _statusFlow.value != IndexingStatus.Deleted) {
             waitForIndexationFinishedAsync()
             return startIndexing()
         }
