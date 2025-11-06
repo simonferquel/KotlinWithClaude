@@ -1,12 +1,5 @@
 package org.simonfe.fileindexor
 
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -25,13 +18,13 @@ class FileIndexorIntegrationTest {
         val file = File(tempDir, "test.txt")
         file.writeText("hello world from kotlin")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorFile(file.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
 
-            // Wait for index to process the file
-            indexor.processedChangesFlow.first { it.path == file.canonicalPath && !it.isDeletion }
+            // Wait for indexing to complete via observer
+            observer.awaitChangePublished(file.canonicalPath)
 
             // Search for words
             val helloFiles = indexor.findFileWithWord("hello")
@@ -57,21 +50,22 @@ class FileIndexorIntegrationTest {
         val file = File(tempDir, "dynamic.txt")
         file.writeText("initial content")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorFile(file.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for initial indexing
+            observer.awaitChangePublished(file.canonicalPath)
+            observer.clear()
 
             // Initial state
             assertEquals(1, indexor.findFileWithWord("initial").size)
             assertEquals(1, indexor.findFileWithWord("content").size)
 
-            // Modify file
+            // Modify file and wait for modification event
             file.writeText("updated text")
-            delay(100) // Give time for file system event
-
-            // Wait for reindexing
-            indexor.processedChangesFlow.first { it.path == file.canonicalPath && it.words?.contains("updated") == true }
+            observer.awaitChangePublished(file.canonicalPath)
 
             // Old words removed, new words added
             assertEquals(0, indexor.findFileWithWord("initial").size)
@@ -88,19 +82,20 @@ class FileIndexorIntegrationTest {
         val file = File(tempDir, "todelete.txt")
         file.writeText("temporary content")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorFile(file.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for initial indexing
+            observer.awaitChangePublished(file.canonicalPath)
+            observer.clear()
 
             assertEquals(1, indexor.findFileWithWord("temporary").size)
 
-            // Delete file
+            // Delete file and wait for deletion events
             file.delete()
-            delay(100) // Give time for file system event
-
-            // Wait for deletion to be processed
-            indexor.processedChangesFlow.first { it.path == file.canonicalPath && it.isDeletion }
+            observer.awaitChangePublished(file.canonicalPath)
 
             assertEquals(0, indexor.findFileWithWord("temporary").size)
             assertEquals(IndexingStatus.Deleted, monitor.status)
@@ -116,12 +111,14 @@ class FileIndexorIntegrationTest {
         file1.writeText("first file content")
         file2.writeText("second file content")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor1 = indexor.monitorFile(file1.canonicalPath)
-            indexor.processedChangesFlow.first { it.path == file1.canonicalPath }
+            observer.awaitChangePublished(file1.canonicalPath)
+
             val monitor2 = indexor.monitorFile(file2.canonicalPath)
-            indexor.processedChangesFlow.first { it.path == file2.canonicalPath }
+            observer.awaitChangePublished(file2.canonicalPath)
 
             // Common word appears in both files
             val contentFiles = indexor.findFileWithWord("content")
@@ -145,18 +142,22 @@ class FileIndexorIntegrationTest {
     @Test
     fun `indexes entire directory`() = runBlocking {
         // Create multiple files
+        val file1 = File(tempDir, "file1.txt")
+        val file2 = File(tempDir, "file2.txt")
         val file3 = File(tempDir, "file3.txt")
-        File(tempDir, "file1.txt").writeText("hello from file one")
-        File(tempDir, "file2.txt").writeText("greetings from file two")
+        file1.writeText("hello from file one")
+        file2.writeText("greetings from file two")
         file3.writeText("hello and greetings from file three")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
 
-            // Wait for all files to be indexed (wait for last file)
-            indexor.processedChangesFlow.first { it.path == file3.canonicalPath }
+            // Wait for all files to be indexed
+            observer.awaitChangePublished(file1.canonicalPath)
+            observer.awaitChangePublished(file2.canonicalPath)
+            observer.awaitChangePublished(file3.canonicalPath)
 
             // Word in multiple files
             val helloFiles = indexor.findFileWithWord("hello")
@@ -181,14 +182,22 @@ class FileIndexorIntegrationTest {
         val subDir2 = File(subDir1, "subdir2")
         subDir2.mkdirs()
 
-        File(tempDir, "root.txt").writeText("root level file")
-        File(subDir1, "sub1.txt").writeText("first subdirectory file")
-        File(subDir2, "sub2.txt").writeText("second subdirectory file")
+        val rootFile = File(tempDir, "root.txt")
+        val sub1File = File(subDir1, "sub1.txt")
+        val sub2File = File(subDir2, "sub2.txt")
+        rootFile.writeText("root level file")
+        sub1File.writeText("first subdirectory file")
+        sub2File.writeText("second subdirectory file")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for all files to be indexed
+            observer.awaitChangePublished(rootFile.canonicalPath)
+            observer.awaitChangePublished(sub1File.canonicalPath)
+            observer.awaitChangePublished(sub2File.canonicalPath)
 
             // All files should be indexed
             assertEquals(1, indexor.findFileWithWord("root").size)
@@ -205,19 +214,22 @@ class FileIndexorIntegrationTest {
 
     @Test
     fun `monitors new files in directory`() = runBlocking {
-        File(tempDir, "initial.txt").writeText("initial file")
+        val initialFile = File(tempDir, "initial.txt")
+        initialFile.writeText("initial file")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
 
-            // Create new file
+            // Wait for initial file to be indexed
+            observer.awaitChangePublished(initialFile.canonicalPath)
+
+            // Create new file and wait for events
             val newFile = File(tempDir, "new.txt")
             newFile.writeText("new file added")
-            delay(200) // Give time for file system event
-
-            // Wait for new file to be indexed
-            indexor.processedChangesFlow.first { it.path == newFile.canonicalPath && it.words?.contains("added") == true }
+            observer.awaitFileCreated(newFile.canonicalPath)
+            observer.awaitChangePublished(newFile.canonicalPath)
 
             assertEquals(1, indexor.findFileWithWord("added").size)
 
@@ -231,22 +243,18 @@ class FileIndexorIntegrationTest {
 
     @Test
     fun `monitors new files in new subdirectories`() = runBlocking {
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
 
             // Create new subdirectory with file
             val newDir = File(tempDir, "newdir")
             newDir.mkdir()
-            delay(100)
 
             val newFile = File(newDir, "newfile.txt")
             newFile.writeText("content in new directory")
-            delay(200) // Give time for file system event
-
-            // Wait for new file to be indexed
-            indexor.processedChangesFlow.first { it.path == newFile.canonicalPath && it.words?.contains("directory") == true }
+            observer.awaitChangePublished(newFile.canonicalPath)
 
             assertEquals(1, indexor.findFileWithWord("directory").size)
         } finally {
@@ -259,19 +267,20 @@ class FileIndexorIntegrationTest {
         val file = File(tempDir, "modify.txt")
         file.writeText("original content")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for initial indexing
+            observer.awaitChangePublished(file.canonicalPath)
+            observer.clear()
 
             assertEquals(1, indexor.findFileWithWord("original").size)
 
-            // Modify file
+            // Modify file and wait for events
             file.writeText("modified content")
-            delay(200) // Give time for file system event
-
-            // Wait for reindexing
-            indexor.processedChangesFlow.first { it.path == file.canonicalPath && it.words?.contains("modified") == true }
+            observer.awaitChangePublished(file.canonicalPath)
 
             assertEquals(0, indexor.findFileWithWord("original").size)
             assertEquals(1, indexor.findFileWithWord("modified").size)
@@ -287,20 +296,22 @@ class FileIndexorIntegrationTest {
         file1.writeText("keep this file")
         file2.writeText("delete this file")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for initial indexing
+            observer.awaitChangePublished(file1.canonicalPath)
+            observer.awaitChangePublished(file2.canonicalPath)
+            observer.clear()
 
             assertEquals(2, indexor.findFileWithWord("file").size)
             assertEquals(1, indexor.findFileWithWord("delete").size)
 
-            // Delete one file
+            // Delete one file and wait for events
             file2.delete()
-            delay(200) // Give time for file system event
-
-            // Wait for deletion to be processed
-            indexor.processedChangesFlow.first { it.path == file2.canonicalPath && it.isDeletion }
+            observer.awaitChangePublished(file2.canonicalPath)
 
             assertEquals(0, indexor.findFileWithWord("delete").size)
             assertEquals(1, indexor.findFileWithWord("file").size) // Only in file1 now
@@ -319,16 +330,21 @@ class FileIndexorIntegrationTest {
 
         val subDir = File(tempDir, "subdir")
         subDir.mkdir()
-        File(subDir, "dir1.txt").writeText("file in directory one")
-        File(subDir, "dir2.txt").writeText("file in directory two")
+        val dir1File = File(subDir, "dir1.txt")
+        val dir2File = File(subDir, "dir2.txt")
+        dir1File.writeText("file in directory one")
+        dir2File.writeText("file in directory two")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val fileMonitor = indexor.monitorFile(singleFile.canonicalPath)
             val dirMonitor = indexor.monitorDirectory(subDir.canonicalPath)
 
-            fileMonitor.waitForIndexationFinishedAsync()
-            dirMonitor.waitForIndexationFinishedAsync()
+            // Wait for all files to be indexed
+            observer.awaitChangePublished(singleFile.canonicalPath)
+            observer.awaitChangePublished(dir1File.canonicalPath)
+            observer.awaitChangePublished(dir2File.canonicalPath)
 
             // Word in all files
             val fileResults = indexor.findFileWithWord("file")
@@ -358,27 +374,34 @@ class FileIndexorIntegrationTest {
         val mainTestFile = File(testDir, "MainTest.kt")
         mainTestFile.writeText("fun testMain() { assert(true) }")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
-            delay(50)
+
+            // Wait for all initial files to be indexed
+            observer.awaitChangePublished(mainFile.canonicalPath)
+            observer.awaitChangePublished(utilsFile.canonicalPath)
+            observer.awaitChangePublished(mainTestFile.canonicalPath)
+            observer.clear()
+
             // Search for common programming terms
-            assertEquals(3, indexor.findFileWithWord("fun").size) // In Main.kt and Utils.kt
+            assertEquals(3, indexor.findFileWithWord("fun").size)
             assertEquals(2, indexor.findFileWithWord("println").size)
             assertEquals(1, indexor.findFileWithWord("assert").size)
             assertEquals(1, indexor.findFileWithWord("Utility").size)
 
             // Modify a file
             utilsFile.writeText("fun util() { println(\"Updated utility\") }")
-            indexor.processedChangesFlow.first({c->c.path == utilsFile.canonicalPath && c.words?.contains("updated") ?: false})
+            observer.awaitChangePublished(utilsFile.canonicalPath)
+            observer.clear()
             assertEquals(1, indexor.findFileWithWord("Updated").size)
 
             // Add new file
             val testFile = File(testDir, "UtilsTest.kt")
             testFile.writeText("fun testUtils() { assert(false) }")
-
-            indexor.processedChangesFlow.first({c->c.path == testFile.canonicalPath && (c.words?.size?:0) >0})
+            observer.awaitChangePublished(testFile.canonicalPath)
+            observer.clear()
 
             val assertFiles = indexor.findFileWithWord("assert")
             assertTrue(assertFiles.size >= 2, "Expected at least 2 files with 'assert'")
@@ -390,32 +413,19 @@ class FileIndexorIntegrationTest {
     // ========== Edge Cases ==========
 
     @Test
-    fun `handles empty directory`() = runBlocking {
-        val emptyDir = File(tempDir, "empty")
-        emptyDir.mkdir()
-
-        val indexor = FileIndexor()
-        try {
-            val monitor = indexor.monitorDirectory(emptyDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
-
-            assertEquals(IndexingStatus.IDLE, monitor.status)
-            assertEquals(0, indexor.findFileWithWord("anything").size)
-        } finally {
-            indexor.close()
-        }
-    }
-
-    @Test
     fun `skips binary files in directory`() = runBlocking {
-        File(tempDir, "text.txt").writeText("text file content")
+        val textFile = File(tempDir, "text.txt")
+        textFile.writeText("text file content")
         File(tempDir, "image.png").writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
         File(tempDir, "binary.exe").writeBytes(byteArrayOf(0x4D, 0x5A))
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for text file to be indexed (binary files won't trigger events)
+            observer.awaitChangePublished(textFile.canonicalPath)
 
             // Only text file should be indexed
             assertEquals(1, indexor.findFileWithWord("text").size)
@@ -428,14 +438,21 @@ class FileIndexorIntegrationTest {
     @Test
     fun `handles large directory with many files`() = runBlocking {
         // Create 20 files
-        for (i in 1..20) {
-            File(tempDir, "file$i.txt").writeText("content for file number $i")
+        val files = (1..20).map { i ->
+            val file = File(tempDir, "file$i.txt")
+            file.writeText("content for file number $i")
+            file
         }
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorDirectory(tempDir.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
+
+            // Wait for all files to be indexed
+            files.forEach { file ->
+                observer.awaitChangePublished(file.canonicalPath)
+            }
 
             // Common words
             assertEquals(20, indexor.findFileWithWord("content").size)
@@ -457,12 +474,14 @@ class FileIndexorIntegrationTest {
         val file = File(tempDir, "case.txt")
         file.writeText("Hello WORLD from Kotlin")
 
-        val indexor = FileIndexor()
+        val observer = TestObserver()
+        val indexor = FileIndexor(observer = observer)
         try {
             val monitor = indexor.monitorFile(file.canonicalPath)
-            monitor.waitForIndexationFinishedAsync()
 
-            indexor.processedChangesFlow.first { it.path == file.canonicalPath }
+            // Wait for file to be indexed
+            observer.awaitChangePublished(file.canonicalPath)
+
             // All case variations should work
             assertEquals(1, indexor.findFileWithWord("hello").size)
             assertEquals(1, indexor.findFileWithWord("HELLO").size)

@@ -11,7 +11,8 @@ internal class DirectoryMonitor(
     override val entry: FileSystemEntry,
     private val tokenizer: Tokenizer,
     private val indexationSink: IndexationSink,
-    scope: CoroutineScope? = null
+    scope: CoroutineScope? = null,
+    private val observer: FileIndexorObserver? = null
 ) : FileSystemMonitor, AutoCloseable {
     private val monitoringScope = scope ?: CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val ownsScope = scope == null
@@ -183,7 +184,8 @@ internal class DirectoryMonitor(
                 tokenizer,
                 indexationSink,
                 isStandalone = false,
-                scope = monitoringScope
+                scope = monitoringScope,
+                observer = observer
             )
         }
 
@@ -201,10 +203,14 @@ internal class DirectoryMonitor(
 
         when {
             file.isFile -> {
+                // Notify observer about file creation
+                observer?.onFileCreated(file.absolutePath)
                 // Index the new file
                 indexFile(file)
             }
             file.isDirectory -> {
+                // Notify observer about directory creation
+                observer?.onDirectoryCreated(file.absolutePath)
                 // Register the new directory and its contents
                 registerDirectoryRecursively(path)
             }
@@ -215,6 +221,8 @@ internal class DirectoryMonitor(
         val file = path.toFile()
 
         if (file.isFile) {
+            // Notify observer about file modification
+            observer?.onFileModified(file.absolutePath)
             // Re-index the modified file
             reindexFile(file)
         }
@@ -223,16 +231,28 @@ internal class DirectoryMonitor(
     private suspend fun handleDelete(path: Path) {
         val absolutePath = path.toFile().absolutePath
 
+        // Check if this was a directory by looking for child paths
+        val hasChildren = fileMonitors.keys.any { it.startsWith("$absolutePath${File.separator}") }
+
         // Remove the file monitor if it exists
-        fileMonitors.remove(absolutePath)?.let { monitor ->
+        val wasFile = fileMonitors.remove(absolutePath)?.let { monitor ->
             // reindex once so that deletion is propagated
             monitor.startIndexing()
             monitor.closeAsync()
-        }
+            true
+        } ?: false
 
         // If it's a directory, remove all monitors for files within it
-        fileMonitors.keys.filter { it.startsWith(absolutePath) }.forEach { key ->
+        val childKeys = fileMonitors.keys.filter { it.startsWith("$absolutePath${File.separator}") }
+        childKeys.forEach { key ->
             fileMonitors.remove(key)?.closeAsync()
+        }
+
+        // Notify observer
+        if (hasChildren || childKeys.isNotEmpty()) {
+            observer?.onDirectoryDeleted(absolutePath)
+        } else if (wasFile) {
+            observer?.onFileDeleted(absolutePath)
         }
     }
 

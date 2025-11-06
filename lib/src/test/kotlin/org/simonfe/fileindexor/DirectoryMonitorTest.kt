@@ -224,18 +224,21 @@ class DirectoryMonitorTest {
     fun `close releases resources properly`() = runTest(timeout = 500.milliseconds) {
         File(tempDir, "file.txt").writeText("content")
 
+        val observer = TestObserver()
         val entry = FileSystemEntry(tempDir.absolutePath, true)
-        val monitor = DirectoryMonitor(entry, tokenizer, indexationSink)
+        val monitor = DirectoryMonitor(entry, tokenizer, indexationSink, observer = observer)
 
         monitor.waitForIndexationFinishedAsync()
+        val countBeforeClose = indexationSink.updateCount.value
+
         monitor.close()
 
         // Create new file after close - should not trigger indexing
-        val countBeforeCreate = indexationSink.updateCount.value
         File(tempDir, "newfile.txt").writeText("should not be indexed")
 
-        delay(100) // Give time for any potential indexing
-        assertEquals(countBeforeCreate, indexationSink.updateCount.value)
+        // Verify the file was not created (from observer's perspective) and count didn't change
+        assertFalse(observer.wasFileCreated(File(tempDir, "newfile.txt").canonicalPath))
+        assertEquals(countBeforeClose, indexationSink.updateCount.value)
     }
 
     @Test

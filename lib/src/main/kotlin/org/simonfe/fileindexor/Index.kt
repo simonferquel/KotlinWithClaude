@@ -18,7 +18,7 @@ import java.util.Locale
 import java.util.Locale.getDefault
 import kotlin.coroutines.CoroutineContext
 
-class Index(scope: CoroutineScope? = null) : IndexationSink, AutoCloseable {
+class Index(scope: CoroutineScope? = null, private val observer: FileIndexorObserver? = null) : IndexationSink, AutoCloseable {
     private val indexingScope = scope ?: CoroutineScope(Dispatchers.Default)
     private val ownsScope = scope == null
     private var indexingJob: Job? = null
@@ -35,11 +35,15 @@ class Index(scope: CoroutineScope? = null) : IndexationSink, AutoCloseable {
         tokens: Flow<String>
     ) {
         val words = tokens.map { v-> v.lowercase(getDefault()) }.toSet()
-        changeQueue.send(ChangeQuery(source.entry.path, false, words))
+        val change = ChangeQuery(source.entry.path, false, words)
+        observer?.onChangeEnqueued(change.path, change.isDeletion, change.words)
+        changeQueue.send(change)
     }
 
     override suspend fun ReceiveDeletedFile(source: FileSystemMonitor) {
-        changeQueue.send(ChangeQuery(source.entry.path, true, null))
+        val change = ChangeQuery(source.entry.path, true, null)
+        observer?.onChangeEnqueued(change.path, change.isDeletion, change.words)
+        changeQueue.send(change)
     }
 
     // word to files
@@ -81,6 +85,7 @@ class Index(scope: CoroutineScope? = null) : IndexationSink, AutoCloseable {
             wordsLookup = newWordsLookup
             reverseLookup = newReverseLookup
             processedChangesFlow.value = change
+            observer?.onChangePublished(change.path, change.isDeletion, change.words)
         }
     }
 

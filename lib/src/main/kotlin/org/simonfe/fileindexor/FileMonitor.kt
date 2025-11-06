@@ -14,7 +14,8 @@ internal class FileMonitor(
     private val tokenizer: Tokenizer,
     private val indexationSink: IndexationSink,
     private val isStandalone: Boolean = false,
-    scope: CoroutineScope? = null
+    scope: CoroutineScope? = null,
+    private val observer: FileIndexorObserver? = null
 ) : FileSystemMonitor, AutoCloseable {
     private val monitoringScope = scope ?: CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val ownsScope = scope == null
@@ -168,14 +169,21 @@ internal class FileMonitor(
 
                     if (changedFileName == fileName) {
                         when (kind) {
-                            StandardWatchEventKinds.ENTRY_CREATE,
+                            StandardWatchEventKinds.ENTRY_CREATE -> {
+                                observer?.onFileCreated(normalizedFile.absolutePath)
+                                if (startIndexing() == IndexingStatus.Deleted){
+                                    return
+                                }
+                            }
                             StandardWatchEventKinds.ENTRY_MODIFY -> {
+                                observer?.onFileModified(normalizedFile.absolutePath)
                                 if (startIndexing() == IndexingStatus.Deleted){
                                     return
                                 }
                             }
 
                             StandardWatchEventKinds.ENTRY_DELETE -> {
+                                observer?.onFileDeleted(normalizedFile.absolutePath)
                                 _statusFlow.value = IndexingStatus.Deleted
                                 indexationSink.ReceiveDeletedFile(this@FileMonitor)
                             }
