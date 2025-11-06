@@ -13,6 +13,23 @@ A real-time file indexing library for Kotlin that monitors files and directories
 - **Observable Events**: Track indexing progress and file system changes in real-time
 - **Persistent Data Structures**: Uses copy-on-write tries for efficient concurrent access
 
+## Sample Application
+
+A full-featured desktop application demonstrating all library features is available in the `sample-app` directory. The sample app includes:
+
+- File and directory picker for monitoring
+- Real-time search interface
+- Live event log showing all filesystem and indexing events
+- Visual feedback with color-coded events
+
+To run the sample application:
+
+```bash
+./gradlew :sample-app:run
+```
+
+See [sample-app/README.md](sample-app/README.md) for detailed usage instructions.
+
 ## Quick Start
 
 ### Basic Usage

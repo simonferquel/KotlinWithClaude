@@ -12,3 +12,4 @@ plugins {
 
 rootProject.name = "FileIndexor"
 include("lib")
+include("sample-app")
