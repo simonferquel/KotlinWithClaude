@@ -2,21 +2,18 @@ package org.simonfe.fileindexor
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import org.simonfe.fileindexor.Index.ChangeQuery
+import kotlinx.coroutines.cancel
 import java.lang.AutoCloseable
 import java.util.concurrent.ConcurrentLinkedDeque
 
 class FileIndexor(
-    val tokenizer: Tokenizer = BasicSeparatorTokenizer(),
-    val observer: FileIndexorObserver? = null,
+    private val tokenizer: Tokenizer = BasicSeparatorTokenizer(),
+    private val observer: FileIndexorObserver? = null,
     scope: CoroutineScope? = null
 ): AutoCloseable {
     private val indexingScope = scope ?: CoroutineScope(Dispatchers.Default)
     private val ownsScope = scope == null
     private val index = Index(indexingScope, observer)
-    val processedChangesFlow: MutableStateFlow<ChangeQuery>
-        get(){return index.processedChangesFlow}
 
     val monitors = ConcurrentLinkedDeque<FileSystemMonitor>()
     fun monitorFile(path: String): FileSystemMonitor{
@@ -40,6 +37,9 @@ class FileIndexor(
     override fun close() {
         for(mon in monitors){
             mon.close()
+        }
+        if(ownsScope){
+            indexingScope.cancel()
         }
     }
 }

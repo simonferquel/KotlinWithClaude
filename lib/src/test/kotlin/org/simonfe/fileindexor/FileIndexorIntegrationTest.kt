@@ -98,7 +98,6 @@ class FileIndexorIntegrationTest {
             observer.awaitChangePublished(file.canonicalPath)
 
             assertEquals(0, indexor.findFileWithWord("temporary").size)
-            assertEquals(IndexingStatus.Deleted, monitor.status)
         } finally {
             indexor.close()
         }

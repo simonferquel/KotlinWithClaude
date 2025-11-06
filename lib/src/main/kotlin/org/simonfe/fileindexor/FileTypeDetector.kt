@@ -62,7 +62,7 @@ internal object FileTypeDetector {
             if (contentType != null && contentType.startsWith("text/")) {
                 return true
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // If we can't probe content type, fall back to extension check
         }
 

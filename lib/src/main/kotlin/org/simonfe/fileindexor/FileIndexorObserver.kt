@@ -39,6 +39,13 @@ interface FileIndexorObserver {
     fun onDirectoryDeleted(path: String) {}
 
     /**
+     * Called when a file is ignored (e.g., non-text file).
+     * @param path The absolute path of the ignored file
+     * @param reason The reason the file was ignored (e.g., "non-text file")
+     */
+    fun onFileIgnored(path: String, reason: String) {}
+
+    /**
      * Index Events
      */
 

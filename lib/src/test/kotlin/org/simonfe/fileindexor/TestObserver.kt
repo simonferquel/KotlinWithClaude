@@ -1,6 +1,8 @@
 package org.simonfe.fileindexor
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 
@@ -12,6 +14,7 @@ class TestObserver : FileIndexorObserver {
     private val fileCreatedEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val fileModifiedEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val fileDeletedEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val fileIgnoredEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val directoryCreatedEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val directoryDeletedEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val changeEnqueuedEvents = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
@@ -21,6 +24,7 @@ class TestObserver : FileIndexorObserver {
     private val allFileCreatedEvents = ConcurrentHashMap.newKeySet<String>()
     private val allFileModifiedEvents = ConcurrentHashMap.newKeySet<String>()
     private val allFileDeletedEvents = ConcurrentHashMap.newKeySet<String>()
+    private val allFileIgnoredEvents = ConcurrentHashMap<String, String>()  // path -> reason
     private val allDirectoryCreatedEvents = ConcurrentHashMap.newKeySet<String>()
     private val allDirectoryDeletedEvents = ConcurrentHashMap.newKeySet<String>()
     private val allChangeEnqueuedEvents = ConcurrentHashMap.newKeySet<String>()
@@ -39,6 +43,11 @@ class TestObserver : FileIndexorObserver {
     override fun onFileDeleted(path: String) {
         allFileDeletedEvents.add(path)
         fileDeletedEvents[path]?.complete(Unit)
+    }
+
+    override fun onFileIgnored(path: String, reason: String) {
+        allFileIgnoredEvents[path] = reason
+        fileIgnoredEvents[path]?.complete(Unit)
     }
 
     override fun onDirectoryCreated(path: String) {
@@ -78,7 +87,10 @@ class TestObserver : FileIndexorObserver {
             return
         }
 
-        withTimeout(timeoutMs) { deferred.await() }
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         fileCreatedEvents.remove(path)
     }
 
@@ -99,7 +111,11 @@ class TestObserver : FileIndexorObserver {
             return
         }
 
-        withTimeout(timeoutMs) { deferred.await() }
+        
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         fileModifiedEvents.remove(path)
     }
 
@@ -120,8 +136,40 @@ class TestObserver : FileIndexorObserver {
             return
         }
 
-        withTimeout(timeoutMs) { deferred.await() }
+        
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         fileDeletedEvents.remove(path)
+    }
+
+    suspend fun awaitFileIgnored(path: String, timeoutMs: Long = 5000): String? {
+        // Check if event already occurred
+        if (allFileIgnoredEvents.containsKey(path)) {
+            val reason = allFileIgnoredEvents[path]
+            allFileIgnoredEvents.remove(path)
+            return reason
+        }
+
+        val deferred = CompletableDeferred<Unit>()
+        fileIgnoredEvents[path] = deferred
+
+        // Double-check after registration to avoid race
+        if (allFileIgnoredEvents.containsKey(path)) {
+            val reason = allFileIgnoredEvents[path]
+            allFileIgnoredEvents.remove(path)
+            fileIgnoredEvents.remove(path)
+            return reason
+        }
+
+        
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
+        fileIgnoredEvents.remove(path)
+        return allFileIgnoredEvents.remove(path)
     }
 
     suspend fun awaitDirectoryCreated(path: String, timeoutMs: Long = 5000) {
@@ -141,7 +189,11 @@ class TestObserver : FileIndexorObserver {
             return
         }
 
-        withTimeout(timeoutMs) { deferred.await() }
+        
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         directoryCreatedEvents.remove(path)
     }
 
@@ -162,7 +214,11 @@ class TestObserver : FileIndexorObserver {
             return
         }
 
-        withTimeout(timeoutMs) { deferred.await() }
+        
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         directoryDeletedEvents.remove(path)
     }
 
@@ -183,7 +239,11 @@ class TestObserver : FileIndexorObserver {
             return
         }
 
-        withTimeout(timeoutMs) { deferred.await() }
+        
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         changeEnqueuedEvents.remove(path)
     }
 
@@ -206,7 +266,11 @@ class TestObserver : FileIndexorObserver {
             return result
         }
 
-        val result = withTimeout(timeoutMs) { deferred.await() }
+        val result = 
+        withContext(Dispatchers.Default.limitedParallelism(1))
+        {
+            withTimeout(timeoutMs) { deferred.await() }
+        }
         changePublishedEvents.remove(path)
         return result
     }
@@ -215,6 +279,8 @@ class TestObserver : FileIndexorObserver {
     fun wasFileCreated(path: String): Boolean = allFileCreatedEvents.contains(path)
     fun wasFileModified(path: String): Boolean = allFileModifiedEvents.contains(path)
     fun wasFileDeleted(path: String): Boolean = allFileDeletedEvents.contains(path)
+    fun wasFileIgnored(path: String): Boolean = allFileIgnoredEvents.containsKey(path)
+    fun getFileIgnoredReason(path: String): String? = allFileIgnoredEvents[path]
     fun wasDirectoryCreated(path: String): Boolean = allDirectoryCreatedEvents.contains(path)
     fun wasDirectoryDeleted(path: String): Boolean = allDirectoryDeletedEvents.contains(path)
 
@@ -227,6 +293,7 @@ class TestObserver : FileIndexorObserver {
         fileCreatedEvents.values.forEach { it.cancel() }
         fileModifiedEvents.values.forEach { it.cancel() }
         fileDeletedEvents.values.forEach { it.cancel() }
+        fileIgnoredEvents.values.forEach { it.cancel() }
         directoryCreatedEvents.values.forEach { it.cancel() }
         directoryDeletedEvents.values.forEach { it.cancel() }
         changeEnqueuedEvents.values.forEach { it.cancel() }
@@ -236,6 +303,7 @@ class TestObserver : FileIndexorObserver {
         fileCreatedEvents.clear()
         fileModifiedEvents.clear()
         fileDeletedEvents.clear()
+        fileIgnoredEvents.clear()
         directoryCreatedEvents.clear()
         directoryDeletedEvents.clear()
         changeEnqueuedEvents.clear()
@@ -243,6 +311,7 @@ class TestObserver : FileIndexorObserver {
         allFileCreatedEvents.clear()
         allFileModifiedEvents.clear()
         allFileDeletedEvents.clear()
+        allFileIgnoredEvents.clear()
         allDirectoryCreatedEvents.clear()
         allDirectoryDeletedEvents.clear()
         allChangeEnqueuedEvents.clear()

@@ -1,7 +1,5 @@
 package org.simonfe.fileindexor
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -22,16 +20,17 @@ class IndexTest {
 
     @Test
     fun `indexes single file with single word`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/path/to/file.txt"
             val monitor = createMockMonitor(testPath)
             val tokens = flowOf("hello")
 
-            index.ReceiveUpdatedTokens(monitor, tokens)
+            index.receiveUpdatedTokens(monitor, tokens)
 
             // Wait for processing
-            index.processedChangesFlow.first { it.path == testPath && !it.isDeletion }
+            observer.awaitChangePublished(testPath)
 
             val results = index.filesWithWord("hello")
             assertEquals(1, results.size)
@@ -43,15 +42,16 @@ class IndexTest {
 
     @Test
     fun `search is case insensitive`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
-            index.ReceiveUpdatedTokens(monitor, flowOf("Hello"))
+            index.receiveUpdatedTokens(monitor, flowOf("Hello"))
 
             // Wait for processing
-            index.processedChangesFlow.first { it.path == testPath && !it.isDeletion }
+            observer.awaitChangePublished(testPath)
 
             // All variations should work
             assertEquals(1, index.filesWithWord("hello").size)
@@ -64,16 +64,17 @@ class IndexTest {
 
     @Test
     fun `indexes multiple files with same word`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val monitor1 = createMockMonitor("/file1.txt")
             val monitor2 = createMockMonitor("/file2.txt")
 
-            index.ReceiveUpdatedTokens(monitor1, flowOf("common", "word1"))
-            index.processedChangesFlow.first { it.path == "/file1.txt" }
+            index.receiveUpdatedTokens(monitor1, flowOf("common", "word1"))
+            observer.awaitChangePublished("/file1.txt")
 
-            index.ReceiveUpdatedTokens(monitor2, flowOf("common", "word2"))
-            index.processedChangesFlow.first { it.path == "/file2.txt" }
+            index.receiveUpdatedTokens(monitor2, flowOf("common", "word2"))
+            observer.awaitChangePublished("/file2.txt")
 
             val results = index.filesWithWord("common")
             assertEquals(2, results.size)
@@ -86,21 +87,24 @@ class IndexTest {
 
     @Test
     fun `updating file removes old words and adds new words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
             // Initial indexing
-            index.ReceiveUpdatedTokens(monitor, flowOf("old", "word"))
-            index.processedChangesFlow.first { it.path == testPath && it.words?.contains("old") == true }
+            index.receiveUpdatedTokens(monitor, flowOf("old", "word"))
+            val words1 = observer.awaitChangePublished(testPath)
+            assertTrue(words1?.contains("old") == true)
 
             assertEquals(1, index.filesWithWord("old").size)
             assertEquals(1, index.filesWithWord("word").size)
-
+            observer.clear()
             // Update file
-            index.ReceiveUpdatedTokens(monitor, flowOf("new", "content"))
-            index.processedChangesFlow.first { it.path == testPath && it.words?.contains("new") == true }
+            index.receiveUpdatedTokens(monitor, flowOf("new", "content"))
+            val words2 = observer.awaitChangePublished(testPath)
+            assertTrue(words2?.contains("new") == true)
 
             // Old words should be removed
             assertEquals(0, index.filesWithWord("old").size)
@@ -116,22 +120,23 @@ class IndexTest {
 
     @Test
     fun `deleting file removes all its words from index`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
             // Index file
-            index.ReceiveUpdatedTokens(monitor, flowOf("delete", "me", "please"))
-            index.processedChangesFlow.first { it.path == testPath && !it.isDeletion }
+            index.receiveUpdatedTokens(monitor, flowOf("delete", "me", "please"))
+            observer.awaitChangePublished(testPath)
 
             assertEquals(1, index.filesWithWord("delete").size)
             assertEquals(1, index.filesWithWord("me").size)
             assertEquals(1, index.filesWithWord("please").size)
-
+            observer.clear()
             // Delete file
-            index.ReceiveDeletedFile(monitor)
-            index.processedChangesFlow.first { it.path == testPath && it.isDeletion }
+            index.receiveDeletedFile(monitor)
+            observer.awaitChangePublished(testPath)
 
             // All words should be removed
             assertEquals(0, index.filesWithWord("delete").size)
@@ -144,23 +149,24 @@ class IndexTest {
 
     @Test
     fun `deleting file does not affect other files with same words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val monitor1 = createMockMonitor("/file1.txt")
             val monitor2 = createMockMonitor("/file2.txt")
 
             // Index two files with same words
-            index.ReceiveUpdatedTokens(monitor1, flowOf("shared", "word"))
-            index.processedChangesFlow.first { it.path == "/file1.txt" }
+            index.receiveUpdatedTokens(monitor1, flowOf("shared", "word"))
+            observer.awaitChangePublished("/file1.txt")
 
-            index.ReceiveUpdatedTokens(monitor2, flowOf("shared", "word"))
-            index.processedChangesFlow.first { it.path == "/file2.txt" }
+            index.receiveUpdatedTokens(monitor2, flowOf("shared", "word"))
+            observer.awaitChangePublished("/file2.txt")
 
             assertEquals(2, index.filesWithWord("shared").size)
-
+            observer.clear()
             // Delete first file
-            index.ReceiveDeletedFile(monitor1)
-            index.processedChangesFlow.first { it.path == "/file1.txt" && it.isDeletion }
+            index.receiveDeletedFile(monitor1)
+            observer.awaitChangePublished("/file1.txt")
 
             // Words should still be found in second file
             assertEquals(1, index.filesWithWord("shared").size)
@@ -171,20 +177,21 @@ class IndexTest {
 
     @Test
     fun `indexes multiple files with different words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val monitor1 = createMockMonitor("/file1.txt")
             val monitor2 = createMockMonitor("/file2.txt")
             val monitor3 = createMockMonitor("/file3.txt")
 
-            index.ReceiveUpdatedTokens(monitor1, flowOf("apple", "banana"))
-            index.processedChangesFlow.first { it.path == "/file1.txt" }
+            index.receiveUpdatedTokens(monitor1, flowOf("apple", "banana"))
+            observer.awaitChangePublished("/file1.txt")
 
-            index.ReceiveUpdatedTokens(monitor2, flowOf("cherry", "date"))
-            index.processedChangesFlow.first { it.path == "/file2.txt" }
+            index.receiveUpdatedTokens(monitor2, flowOf("cherry", "date"))
+            observer.awaitChangePublished("/file2.txt")
 
-            index.ReceiveUpdatedTokens(monitor3, flowOf("elderberry"))
-            index.processedChangesFlow.first { it.path == "/file3.txt" }
+            index.receiveUpdatedTokens(monitor3, flowOf("elderberry"))
+            observer.awaitChangePublished("/file3.txt")
 
             assertEquals(1, index.filesWithWord("apple").size)
             assertEquals(1, index.filesWithWord("cherry").size)
@@ -197,13 +204,14 @@ class IndexTest {
 
     @Test
     fun `tokens are normalized to lowercase`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
-            index.ReceiveUpdatedTokens(monitor, flowOf("CamelCase", "UPPERCASE", "lowercase"))
-            index.processedChangesFlow.first { it.path == testPath }
+            index.receiveUpdatedTokens(monitor, flowOf("CamelCase", "UPPERCASE", "lowercase"))
+            observer.awaitChangePublished(testPath)
 
             // Lowercase search should find all
             assertTrue(index.filesWithWord("camelcase").isNotEmpty())
@@ -216,18 +224,21 @@ class IndexTest {
 
     @Test
     fun `updating file keeps common words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
             // Initial indexing
-            index.ReceiveUpdatedTokens(monitor, flowOf("common", "old"))
-            index.processedChangesFlow.first { it.path == testPath && it.words?.contains("old") == true }
-
+            index.receiveUpdatedTokens(monitor, flowOf("common", "old"))
+            val words1 = observer.awaitChangePublished(testPath)
+            assertTrue(words1?.contains("old") == true)
+            observer.clear()
             // Update file with some common words
-            index.ReceiveUpdatedTokens(monitor, flowOf("common", "new"))
-            index.processedChangesFlow.first { it.path == testPath && it.words?.contains("new") == true }
+            index.receiveUpdatedTokens(monitor, flowOf("common", "new"))
+            val words2 = observer.awaitChangePublished(testPath)
+            assertTrue(words2?.contains("new") == true)
 
             // Common word should still be indexed
             assertEquals(1, index.filesWithWord("common").size)
@@ -244,14 +255,15 @@ class IndexTest {
 
     @Test
     fun `updating file with duplicate words indexes correctly`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
             // File with duplicate words
-            index.ReceiveUpdatedTokens(monitor, flowOf("word", "word", "word", "other"))
-            index.processedChangesFlow.first { it.path == testPath }
+            index.receiveUpdatedTokens(monitor, flowOf("word", "word", "word", "other"))
+            observer.awaitChangePublished(testPath)
 
             // Should still find the file only once
             assertEquals(1, index.filesWithWord("word").size)
@@ -263,14 +275,15 @@ class IndexTest {
 
     @Test
     fun `deleting non-indexed file does not cause errors`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/nonexistent.txt"
             val monitor = createMockMonitor(testPath)
 
             // Delete file that was never indexed
-            index.ReceiveDeletedFile(monitor)
-            index.processedChangesFlow.first { it.path == testPath && it.isDeletion }
+            index.receiveDeletedFile(monitor)
+            observer.awaitChangePublished(testPath)
 
             // Should not throw exception
             assertEquals(0, index.filesWithWord("anything").size)
@@ -281,13 +294,14 @@ class IndexTest {
 
     @Test
     fun `empty file is handled correctly`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/empty.txt"
             val monitor = createMockMonitor(testPath)
 
-            index.ReceiveUpdatedTokens(monitor, flowOf())
-            index.processedChangesFlow.first { it.path == testPath }
+            index.receiveUpdatedTokens(monitor, flowOf())
+            observer.awaitChangePublished(testPath)
 
             // Empty file should not appear in any word searches
             assertEquals(0, index.filesWithWord("anything").size)
@@ -298,13 +312,14 @@ class IndexTest {
 
     @Test
     fun `file with single character words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
-            index.ReceiveUpdatedTokens(monitor, flowOf("a", "b", "c"))
-            index.processedChangesFlow.first { it.path == testPath }
+            index.receiveUpdatedTokens(monitor, flowOf("a", "b", "c"))
+            observer.awaitChangePublished(testPath)
 
             assertEquals(1, index.filesWithWord("a").size)
             assertEquals(1, index.filesWithWord("b").size)
@@ -316,13 +331,14 @@ class IndexTest {
 
     @Test
     fun `handles special characters in words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
-            index.ReceiveUpdatedTokens(monitor, flowOf("hello@world", "test#123", "foo-bar"))
-            index.processedChangesFlow.first { it.path == testPath }
+            index.receiveUpdatedTokens(monitor, flowOf("hello@world", "test#123", "foo-bar"))
+            observer.awaitChangePublished(testPath)
 
             assertEquals(1, index.filesWithWord("hello@world").size)
             assertEquals(1, index.filesWithWord("test#123").size)
@@ -334,13 +350,14 @@ class IndexTest {
 
     @Test
     fun `handles unicode characters in words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
-            index.ReceiveUpdatedTokens(monitor, flowOf("café", "naïve", "日本語"))
-            index.processedChangesFlow.first { it.path == testPath }
+            index.receiveUpdatedTokens(monitor, flowOf("café", "naïve", "日本語"))
+            observer.awaitChangePublished(testPath)
 
             assertEquals(1, index.filesWithWord("café").size)
             assertEquals(1, index.filesWithWord("naïve").size)
@@ -352,18 +369,22 @@ class IndexTest {
 
     @Test
     fun `handles rapid sequential updates`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val testPath = "/file.txt"
             val monitor = createMockMonitor(testPath)
 
             // Send multiple updates rapidly
-            index.ReceiveUpdatedTokens(monitor, flowOf("version1"))
-            index.ReceiveUpdatedTokens(monitor, flowOf("version2"))
-            index.ReceiveUpdatedTokens(monitor, flowOf("version3"))
+            index.receiveUpdatedTokens(monitor, flowOf("version1"))
+            index.receiveUpdatedTokens(monitor, flowOf("version2"))
+            index.receiveUpdatedTokens(monitor, flowOf("version3"))
 
-            // Wait for final version
-            index.processedChangesFlow.first { it.path == testPath && it.words?.contains("version3") == true }
+            // Wait for final version - need to check words contain version3
+            var words: Set<String>? = null
+            while (words?.contains("version3") != true) {
+                words = observer.awaitChangePublished(testPath)
+            }
 
             // Should have only the latest version
             assertEquals(0, index.filesWithWord("version1").size)
@@ -376,17 +397,18 @@ class IndexTest {
 
     @Test
     fun `handles multiple files being indexed concurrently`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val monitors = (1..10).map { createMockMonitor("/file$it.txt") }
 
             // Index all files
             monitors.forEachIndexed { i, monitor ->
-                index.ReceiveUpdatedTokens(monitor, flowOf("word$i", "common"))
+                index.receiveUpdatedTokens(monitor, flowOf("word$i", "common"))
             }
 
             // Wait for all to be processed
-            index.processedChangesFlow.first { it.path == "/file10.txt" }
+            observer.awaitChangePublished("/file10.txt")
 
             // Common word should appear in all files
             val commonResults = index.filesWithWord("common")
@@ -404,38 +426,41 @@ class IndexTest {
 
     @Test
     fun `complex scenario with adds updates and deletes`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             val monitor1 = createMockMonitor("/file1.txt")
             val monitor2 = createMockMonitor("/file2.txt")
             val monitor3 = createMockMonitor("/file3.txt")
 
             // Initial indexing
-            index.ReceiveUpdatedTokens(monitor1, flowOf("foo", "bar"))
-            index.processedChangesFlow.first { it.path == "/file1.txt" }
+            index.receiveUpdatedTokens(monitor1, flowOf("foo", "bar"))
+            observer.awaitChangePublished("/file1.txt")
 
-            index.ReceiveUpdatedTokens(monitor2, flowOf("bar", "baz"))
-            index.processedChangesFlow.first { it.path == "/file2.txt" }
+            index.receiveUpdatedTokens(monitor2, flowOf("bar", "baz"))
+            observer.awaitChangePublished("/file2.txt")
 
-            index.ReceiveUpdatedTokens(monitor3, flowOf("baz", "qux"))
-            index.processedChangesFlow.first { it.path == "/file3.txt" }
+            index.receiveUpdatedTokens(monitor3, flowOf("baz", "qux"))
+            observer.awaitChangePublished("/file3.txt")
 
             // Verify initial state
             assertEquals(1, index.filesWithWord("foo").size)
             assertEquals(2, index.filesWithWord("bar").size)
             assertEquals(2, index.filesWithWord("baz").size)
             assertEquals(1, index.filesWithWord("qux").size)
+            observer.clear()
 
             // Update file1
-            index.ReceiveUpdatedTokens(monitor1, flowOf("foo", "updated"))
-            index.processedChangesFlow.first { it.path == "/file1.txt" && it.words?.contains("updated") == true }
+            index.receiveUpdatedTokens(monitor1, flowOf("foo", "updated"))
+            val words = observer.awaitChangePublished("/file1.txt")
+            assertTrue(words?.contains("updated") == true)
 
             assertEquals(1, index.filesWithWord("bar").size) // Removed from file1
             assertEquals(1, index.filesWithWord("updated").size)
 
             // Delete file2
-            index.ReceiveDeletedFile(monitor2)
-            index.processedChangesFlow.first { it.path == "/file2.txt" && it.isDeletion }
+            index.receiveDeletedFile(monitor2)
+            observer.awaitChangePublished("/file2.txt")
 
             assertEquals(0, index.filesWithWord("bar").size) // Removed from file2
             assertEquals(1, index.filesWithWord("baz").size) // Still in file3
@@ -452,17 +477,18 @@ class IndexTest {
 
     @Test
     fun `large number of files and words`() = runBlocking {
-        val index = Index()
+        val observer = TestObserver()
+        val index = Index(observer = observer)
         try {
             // Index 50 files with various words
             for (i in 0 until 50) {
                 val monitor = createMockMonitor("/file$i.txt")
                 val words = (0..10).map { "word${i}_$it" } + listOf("common")
-                index.ReceiveUpdatedTokens(monitor, flowOf(*words.toTypedArray()))
+                index.receiveUpdatedTokens(monitor, flowOf(*words.toTypedArray()))
             }
 
             // Wait for last file
-            index.processedChangesFlow.first { it.path == "/file49.txt" }
+            observer.awaitChangePublished("/file49.txt")
 
             // Common word should appear in many files
             val commonResults = index.filesWithWord("common")
@@ -480,8 +506,6 @@ class IndexTest {
     private fun createMockMonitor(path: String): FileSystemMonitor {
         return object : FileSystemMonitor {
             override val entry: FileSystemEntry = FileSystemEntry(path, false)
-            override val status: IndexingStatus = IndexingStatus.IDLE
-            override suspend fun waitForIndexationFinishedAsync(): IndexingStatus = IndexingStatus.IDLE
             override fun close() {}
         }
     }

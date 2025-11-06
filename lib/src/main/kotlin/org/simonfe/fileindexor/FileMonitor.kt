@@ -13,7 +13,7 @@ internal class FileMonitor(
     override val entry: FileSystemEntry,
     private val tokenizer: Tokenizer,
     private val indexationSink: IndexationSink,
-    private val isStandalone: Boolean = false,
+    isStandalone: Boolean = false,
     scope: CoroutineScope? = null,
     private val observer: FileIndexorObserver? = null
 ) : FileSystemMonitor, AutoCloseable {
@@ -43,8 +43,6 @@ internal class FileMonitor(
             }
         }
     }
-    override val status: IndexingStatus
-        get() = _statusFlow.value
 
     private suspend fun <T> openFileWithRetry(maxAttempts: Int = 5, block: suspend (FileInputStream) -> T): T {
         var attempt = 0
@@ -92,26 +90,27 @@ internal class FileMonitor(
         try {
             if (!normalizedFile.exists()) {
                 _statusFlow.value = IndexingStatus.Deleted
-                indexationSink.ReceiveDeletedFile(this)
+                indexationSink.receiveDeletedFile(this)
                 return IndexingStatus.Deleted
             }
 
             // Skip non-text files
             if (!FileTypeDetector.isTextFile(normalizedFile)) {
+                observer?.onFileIgnored(normalizedFile.absolutePath, "non-text file")
                 _statusFlow.value = IndexingStatus.IDLE
                 return IndexingStatus.IDLE
             }
 
             openFileWithRetry { inputStream ->
-                val tokens = tokenizer.Tokenize(inputStream)
-                indexationSink.ReceiveUpdatedTokens(this, tokens)
+                val tokens = tokenizer.tokenize(inputStream, entry.path)
+                indexationSink.receiveUpdatedTokens(this, tokens)
             }
 
             _statusFlow.value = IndexingStatus.IDLE
             return IndexingStatus.IDLE
-        } catch (e: FileNotFoundException) {
+        } catch (_: FileNotFoundException) {
             _statusFlow.value = IndexingStatus.Deleted
-            indexationSink.ReceiveDeletedFile(this)
+            indexationSink.receiveDeletedFile(this)
             return IndexingStatus.Deleted
         } catch (e: Exception) {
             _statusFlow.value = IndexingStatus.Failed
@@ -119,7 +118,7 @@ internal class FileMonitor(
         }
     }
 
-    override suspend fun waitForIndexationFinishedAsync(): IndexingStatus {
+    private suspend fun waitForIndexationFinishedAsync(): IndexingStatus {
         return _statusFlow.first { status ->
             status == IndexingStatus.IDLE ||
             status == IndexingStatus.Failed ||
@@ -185,7 +184,7 @@ internal class FileMonitor(
                             StandardWatchEventKinds.ENTRY_DELETE -> {
                                 observer?.onFileDeleted(normalizedFile.absolutePath)
                                 _statusFlow.value = IndexingStatus.Deleted
-                                indexationSink.ReceiveDeletedFile(this@FileMonitor)
+                                indexationSink.receiveDeletedFile(this@FileMonitor)
                             }
                         }
                     }

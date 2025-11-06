@@ -1,22 +1,11 @@
 package org.simonfe.fileindexor
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toSet
-import kotlinx.coroutines.launch
-import java.io.File
-import java.util.Locale
 import java.util.Locale.getDefault
-import kotlin.coroutines.CoroutineContext
 
 class Index(scope: CoroutineScope? = null, private val observer: FileIndexorObserver? = null) : IndexationSink, AutoCloseable {
     private val indexingScope = scope ?: CoroutineScope(Dispatchers.Default)
@@ -25,12 +14,11 @@ class Index(scope: CoroutineScope? = null, private val observer: FileIndexorObse
 
 
     class ChangeQuery(val path: String, val isDeletion: Boolean, val words: Set<String>?)
-    val processedChangesFlow = MutableStateFlow<ChangeQuery>(ChangeQuery("", false, emptySet()))
     val changeQueue = Channel<ChangeQuery>(20)
     init{
-        indexingJob = indexingScope.launch { ConsumeChanges() }
+        indexingJob = indexingScope.launch { consumeChanges() }
     }
-    override suspend fun ReceiveUpdatedTokens(
+    override suspend fun receiveUpdatedTokens(
         source: FileSystemMonitor,
         tokens: Flow<String>
     ) {
@@ -40,7 +28,7 @@ class Index(scope: CoroutineScope? = null, private val observer: FileIndexorObse
         changeQueue.send(change)
     }
 
-    override suspend fun ReceiveDeletedFile(source: FileSystemMonitor) {
+    override suspend fun receiveDeletedFile(source: FileSystemMonitor) {
         val change = ChangeQuery(source.entry.path, true, null)
         observer?.onChangeEnqueued(change.path, change.isDeletion, change.words)
         changeQueue.send(change)
@@ -52,7 +40,7 @@ class Index(scope: CoroutineScope? = null, private val observer: FileIndexorObse
     // file to words
     private var reverseLookup: BranchingHashtrie<String, Set<String>> = BranchingHashtrie()
 
-    private suspend fun ConsumeChanges() {
+    private suspend fun consumeChanges() {
         for(change in changeQueue) {
             val path = change.path
             val newWords = change.words ?: emptySet()
@@ -84,7 +72,6 @@ class Index(scope: CoroutineScope? = null, private val observer: FileIndexorObse
             }
             wordsLookup = newWordsLookup
             reverseLookup = newReverseLookup
-            processedChangesFlow.value = change
             observer?.onChangePublished(change.path, change.isDeletion, change.words)
         }
     }

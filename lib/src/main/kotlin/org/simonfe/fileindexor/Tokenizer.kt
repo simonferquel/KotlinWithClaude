@@ -4,5 +4,5 @@ import kotlinx.coroutines.flow.Flow
 import java.io.InputStream
 
 interface Tokenizer {
-    fun Tokenize(input: InputStream) : Flow<String>
+    fun tokenize(input: InputStream, path: String) : Flow<String>
 }

@@ -46,9 +46,8 @@ class FileMonitorTest {
         try {
             monitor.startIndexing()
             // Wait for initial indexing to complete
-            monitor.waitForIndexationFinishedAsync()
+            indexationSink.updateCount.first({it == 1})
 
-            assertEquals(IndexingStatus.IDLE, monitor.status)
             assertEquals(1, indexationSink.updateCount.value)
             assertEquals(0, indexationSink.deleteCount.value)
         } finally {
@@ -63,8 +62,7 @@ class FileMonitorTest {
 
         try {
             // Wait for initial indexing
-            monitor.waitForIndexationFinishedAsync()
-            assertEquals(1, indexationSink.updateCount.value)
+            indexationSink.updateCount.first({it == 1})
 
             // Modify the file
             testFile.writeText("modified content")
@@ -86,9 +84,7 @@ class FileMonitorTest {
 
         try {
             monitor.startIndexing()
-            monitor.waitForIndexationFinishedAsync()
 
-            assertEquals(IndexingStatus.Deleted, monitor.status)
             assertEquals(0, indexationSink.updateCount.value)
             assertEquals(1, indexationSink.deleteCount.value)
         } finally {
@@ -103,14 +99,12 @@ class FileMonitorTest {
 
         try {
             // Wait for initial indexing
-            monitor.waitForIndexationFinishedAsync()
-            assertEquals(1, indexationSink.updateCount.value)
+            indexationSink.updateCount.first({it == 1})
 
             // Delete the file
             testFile.delete()
 
             indexationSink.deleteCount.first({v-> v>=1})
-            assertEquals(IndexingStatus.Deleted, monitor.status)
             assertEquals(1, indexationSink.deleteCount.value)
         } finally {
             monitor.closeAsync()
@@ -140,10 +134,8 @@ class FileMonitorTest {
 
             try {
                 monitor.startIndexing()
-                monitor.waitForIndexationFinishedAsync()
 
-                assertEquals(IndexingStatus.IDLE, monitor.status)
-                assertEquals(1, indexationSink.updateCount.value)
+                indexationSink.updateCount.first({it == 1})
             } finally {
                 monitor.close()
             }
@@ -161,10 +153,9 @@ class FileMonitorTest {
 
         try {
             monitor.startIndexing()
-            monitor.waitForIndexationFinishedAsync()
 
             // Should eventually succeed after retries
-            assertEquals(IndexingStatus.IDLE, monitor.status)
+            indexationSink.updateCount.first({it == 1})
             assertEquals(1, indexationSink.updateCount.value)
             assertTrue(tokenizer.attemptCount >= 3, "Expected at least 3 attempts, got ${tokenizer.attemptCount}")
         } finally {
@@ -177,7 +168,6 @@ class FileMonitorTest {
         val entry = FileSystemEntry(testFile.absolutePath, false)
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = true, scope = this)
 
-        monitor.waitForIndexationFinishedAsync()
         monitor.close()
 
         // Modify file after close - should not trigger indexing
@@ -198,10 +188,9 @@ class FileMonitorTest {
 
         try {
             monitor.startIndexing()
-            monitor.waitForIndexationFinishedAsync()
 
             // Binary file should not be indexed
-            assertEquals(IndexingStatus.IDLE, monitor.status)
+            // todo: add file ignored overvable event
             assertEquals(0, indexationSink.updateCount.value)
             assertEquals(0, indexationSink.deleteCount.value)
         } finally {
@@ -216,10 +205,6 @@ class FileMonitorTest {
         val monitor = FileMonitor(entry, tokenizer, indexationSink, isStandalone = false, scope = this)
 
         try {
-            monitor.startIndexing()
-            // Wait for initial indexing
-            monitor.waitForIndexationFinishedAsync()
-            val initialCount = indexationSink.updateCount.value
 
             // Try to trigger multiple indexing operations concurrently
             val jobs = List(5) {
@@ -229,10 +214,9 @@ class FileMonitorTest {
             }
 
             jobs.forEach { it.join() }
-            monitor.waitForIndexationFinishedAsync()
 
-            // Should not have duplicate indexing due to status checks
-            assertTrue(indexationSink.updateCount.value <= initialCount + 5)
+            // All indexation will happen
+            assertEquals(5, indexationSink.updateCount.value)
         } finally {
             monitor.closeAsync()
         }
@@ -243,7 +227,7 @@ class FileMonitorTest {
         var failFirstNAttempts = 0
         var attemptCount = 0
 
-        override fun Tokenize(input: InputStream): Flow<String> {
+        override fun tokenize(input: InputStream, path: String): Flow<String> {
             attemptCount++
             if (attemptCount <= failFirstNAttempts) {
                 throw java.io.IOException("Simulated temporary file access issue")
@@ -263,14 +247,14 @@ class FileMonitorTest {
         var deleteCount = MutableStateFlow(0)
         val receivedTokens = mutableListOf<List<String>>()
 
-        override suspend fun ReceiveUpdatedTokens(source: FileSystemMonitor, tokens: Flow<String>) {
+        override suspend fun receiveUpdatedTokens(source: FileSystemMonitor, tokens: Flow<String>) {
             val tokenList = mutableListOf<String>()
             tokens.collect { tokenList.add(it) }
             receivedTokens.add(tokenList)
             updateCount.value++ // good enough for testing purpose
         }
 
-        override suspend fun ReceiveDeletedFile(source: FileSystemMonitor) {
+        override suspend fun receiveDeletedFile(source: FileSystemMonitor) {
             deleteCount.value++
         }
 

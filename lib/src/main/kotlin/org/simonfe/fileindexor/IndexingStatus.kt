@@ -1,6 +1,6 @@
 package org.simonfe.fileindexor
 
-enum class IndexingStatus {
+internal enum class IndexingStatus {
     Initializing,
     IDLE,
     Indexing,

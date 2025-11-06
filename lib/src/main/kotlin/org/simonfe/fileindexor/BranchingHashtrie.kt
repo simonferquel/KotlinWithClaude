@@ -1,35 +1,34 @@
 package org.simonfe.fileindexor
 
-import com.google.common.hash.HashCode
 import java.util.LinkedList
 
 class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
 
     private var hasBeenBranchedFrom = false
 
-    companion object{
-        // each generation in the trie has correspond to a 4bit partial hash
-        val PartialHashSize = 4
+    private companion object{
+        // each generation in the trie has corresponds to a 4bit partial hash
+        const val PARTIAL_HASH_SIZE = 4
         // which corresponds to 8 maximum generations in the trie
-        val MaxGenerations = 8
+        const val MAX_GENERATIONS = 8
         // if we are not on the leafest generation, we are going to split once we reach MaxSizeBeforeSplit entries
-        val MaxSizeBeforeSplit = 4
+        const val MAX_SIZE_BEFORE_SPLIT = 4
 
-        val partialHashMask = 0xF // 4 least significant bits
-        val subNodesCount = partialHashMask+1
+        const val PARTIAL_HASH_MASK = 0xF // 4 least significant bits
+        const val SUBNODES_COUNT = PARTIAL_HASH_MASK+1
 
         fun partialHash(fullHash: Int, generation: Int) : Int {
-            val unMasked = (fullHash ushr (generation * PartialHashSize))
-            return unMasked and partialHashMask
+            val unMasked = (fullHash ushr (generation * PARTIAL_HASH_SIZE))
+            return unMasked and PARTIAL_HASH_MASK
         }
     }
 
-    class Entry<K,V>(override val key: K, override val value:V) : Map.Entry<K,V>
+    private class Entry<K,V>(override val key: K, override val value:V) : Map.Entry<K,V>
 
-    class Node<K,V>(val generation: Int, val branchId: Int){
+    private class Node<K,V>(val generation: Int, val branchId: Int){
         fun containsKey(key: K, completeHashCode: Int): Boolean {
             // first find entry in local entries
-            if(directValues.any({e -> e.key == key})){
+            if(directValues.any { e -> e.key == key }){
                 return true
             }
             val currentGenerationHash = partialHash(completeHashCode, generation)
@@ -38,16 +37,16 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
         }
         fun containsValue(value: V): Boolean {
             // first find entry in local entries
-            if(directValues.any({e -> e.value == value})){
+            if(directValues.any { e -> e.value == value }){
                 return true
             }
-            return subnodes.any({n-> n?.containsValue(value) == true})
+            return subnodes.any { n -> n?.containsValue(value) == true }
         }
 
 
         fun get(key: K, completeHashCode: Int): V? {
             // first find entry in local entries
-            val directFound = directValues.firstOrNull({e -> e.key == key})?.value
+            val directFound = directValues.firstOrNull { e -> e.key == key }?.value
             if(directFound != null){
                 return directFound
             }
@@ -59,44 +58,44 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
         private fun setInPlace(key: K, value: V){
             if(subnodes.all { n->n == null }) {
                 setDirectValueInPlace(key, value)
-                if(directValues.size>MaxSizeBeforeSplit){
+                if(directValues.size>MAX_SIZE_BEFORE_SPLIT){
                     split()
                 }
                 return
             }
 
             val partialHashCode = partialHash(key.hashCode(), generation)
-            val subnode = EnsureSubnode(partialHashCode)
+            val subnode = ensureSubnode(partialHashCode)
             subnodes[partialHashCode] = subnode.set(key, value, branchId)
         }
 
         private fun removeInPlace(key: K){
             if(subnodes.all { n->n == null }) {
-                directValues.removeIf({entry->entry.key == key})
+                directValues.removeIf { entry -> entry.key == key }
                 return
             }
 
             val partialHashCode = partialHash(key.hashCode(), generation)
-            val subnode = EnsureSubnode(partialHashCode)
+            val subnode = ensureSubnode(partialHashCode)
             subnodes[partialHashCode] = subnode.remove(key, branchId)
         }
 
         private fun split() {
-            if(generation>=MaxGenerations-1){
+            if(generation>=MAX_GENERATIONS-1){
                 return
             }
             directValues.forEach { entry->
                 val partialHashCode = partialHash(entry.key.hashCode(), generation)
-                var subNode = EnsureSubnode(partialHashCode)
+                val subNode = ensureSubnode(partialHashCode)
                 subNode.setInPlace(entry.key, entry.value)
             }
             directValues.clear()
         }
 
-        private fun EnsureSubnode(partialHashCode: Int): Node<K, V> {
+        private fun ensureSubnode(partialHashCode: Int): Node<K, V> {
             var subNode = subnodes[partialHashCode]
             if (subNode == null) {
-                subNode = Node<K, V>(generation + 1, branchId)
+                subNode = Node(generation + 1, branchId)
                 subnodes[partialHashCode] = subNode
             }
             return subNode
@@ -104,8 +103,8 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
 
         private fun setDirectValueInPlace(key: K, value: V) {
             // remove any entry with the same key
-            directValues.removeIf({entry->entry.key == key})
-            directValues.add(Entry<K,V>(key, value))
+            directValues.removeIf { entry -> entry.key == key }
+            directValues.add(Entry(key, value))
         }
 
         fun set(key: K, value: V, branchId: Int): Node<K, V> {
@@ -113,12 +112,12 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
                 setInPlace(key, value)
                 return this
             }
-            val newNode = Branch(branchId)
+            val newNode = branch(branchId)
             newNode.setInPlace(key, value)
             return newNode
         }
 
-        private fun Branch(branchId: Int): Node<K, V> {
+        private fun branch(branchId: Int): Node<K, V> {
             val newNode = Node<K, V>(generation, branchId)
             newNode.directValues.addAll(directValues)
             subnodes.copyInto(newNode.subnodes)
@@ -130,19 +129,19 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
                 removeInPlace(key)
                 return this
             }
-            val newNode = Branch(branchId)
+            val newNode = branch(branchId)
             newNode.removeInPlace(key)
             return newNode
         }
 
-        private val subnodes = arrayOfNulls<Node<K, V>>(subNodesCount)
+        private val subnodes = arrayOfNulls<Node<K, V>>(SUBNODES_COUNT)
         private val directValues = LinkedList<Map.Entry<K, V>>()
         val size: Int
             get (){
-                // if local values is not empty, we are on a non splitted node, so no need to look at subnodes sizes
+                // if local values is not empty, we are on a non split node, so no need to look at subnodes sizes
                 val valuesSize = directValues.size
                 if(valuesSize != 0){
-                    return valuesSize;
+                    return valuesSize
                 }
                 return subnodes.sumOf { n->n?.size ?:0 }
             }
@@ -151,7 +150,7 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
                 if(directValues.isEmpty()){
                     return subnodes.mapNotNull { n -> n?.keys }.reduce { acc, value -> acc.union(value) }
                 }
-                return directValues.map({e->e.key}).toSet()
+                return directValues.map { e -> e.key }.toSet()
             }
 
         val values: Collection<V>
@@ -184,7 +183,7 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
         get() { return root?.entries ?: emptySet()}
 
     override fun isEmpty(): Boolean {
-        return size == 0;
+        return size == 0
     }
 
     override fun containsKey(key: K): Boolean {
@@ -206,7 +205,7 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
             throw IllegalStateException("Cannot modify a BranchingHashtrie after it has been branched from. The trie is now read-only.")
         }
         if(root == null){
-            root = Node<K,V>(0, branchId)
+            root = Node(0, branchId)
         }
         root = root!!.set(key, value, branchId)
     }
@@ -216,7 +215,7 @@ class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
             throw IllegalStateException("Cannot modify a BranchingHashtrie after it has been branched from. The trie is now read-only.")
         }
         if(root == null){
-            root = Node<K,V>(0, branchId)
+            root = Node(0, branchId)
         }
         root = root!!.remove(key, branchId)
     }

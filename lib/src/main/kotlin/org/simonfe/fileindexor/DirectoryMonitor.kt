@@ -2,7 +2,6 @@ package org.simonfe.fileindexor
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import java.io.File
 import java.nio.file.*
 import java.util.concurrent.ConcurrentHashMap
@@ -43,34 +42,6 @@ internal class DirectoryMonitor(
         }
     }
 
-    override val status: IndexingStatus
-        get() {
-            if (!_initialized.value){
-                return IndexingStatus.Initializing
-            }
-            if (!normalizedDir.exists()) {
-                return IndexingStatus.Deleted
-            }
-            // Aggregate status from all file monitors
-            val statuses = fileMonitors.values.map { it.status }
-
-            return when {
-                statuses.isEmpty() -> IndexingStatus.IDLE
-                statuses.any { it == IndexingStatus.Indexing } -> IndexingStatus.Indexing
-                statuses.any { it == IndexingStatus.Initializing } -> IndexingStatus.Initializing
-                statuses.all { it == IndexingStatus.IDLE || it == IndexingStatus.Deleted || it == IndexingStatus.Failed } -> IndexingStatus.IDLE
-                else -> IndexingStatus.Indexing
-            }
-        }
-
-    override suspend fun waitForIndexationFinishedAsync(): IndexingStatus {
-        _initialized.first({v->v})
-        fileMonitors.values.map { monitor ->
-             monitor.waitForIndexationFinishedAsync()
-        }
-        return IndexingStatus.IDLE
-    }
-
     private suspend fun startMonitoring() {
         try {
 
@@ -88,8 +59,6 @@ internal class DirectoryMonitor(
             registerDirectoryRecursively(normalizedDir.toPath())
 
             _initialized.value = true
-            // Wait for initial indexing to complete
-            waitForIndexationFinishedAsync()
 
             // Start watching for changes
             while (currentCoroutineContext().isActive) {
@@ -156,10 +125,14 @@ internal class DirectoryMonitor(
             dir.toFile().listFiles()?.forEach { file ->
                 when {
                     file.isFile -> {
+                        // this appears like a file creation
+                        observer?.onFileCreated(file.absolutePath)
                         // Create a non-standalone FileMonitor for one-shot indexing
                         indexFile(file)
                     }
                     file.isDirectory -> {
+                        // this appears like a directory creation
+                        observer?.onDirectoryCreated(file.absolutePath)
                         // Recursively register subdirectories
                         registerDirectoryRecursively(file.toPath())
                     }
@@ -171,6 +144,7 @@ internal class DirectoryMonitor(
     private suspend fun indexFile(file: File) {
         // Skip non-text files entirely
         if (!FileTypeDetector.isTextFile(file)) {
+            observer?.onFileIgnored(file.absolutePath, "non-text file")
             return
         }
 
