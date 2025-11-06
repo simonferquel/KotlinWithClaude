@@ -2,6 +2,33 @@ package org.simonfe.fileindexor
 
 /**
  * Observer interface for receiving notifications about FileIndexor events.
+ *
+ * Implement this interface to track file system changes and indexing progress in real-time.
+ * All methods have default empty implementations, so you only need to override the events
+ * you're interested in.
+ *
+ * The observer receives two categories of events:
+ * 1. **Filesystem Events**: Notifications when files/directories are created, modified, deleted, or ignored
+ * 2. **Index Events**: Notifications when changes are enqueued for indexing or published to the index
+ *
+ * Example usage:
+ * ```kotlin
+ * class MyObserver : FileIndexorObserver {
+ *     override fun onFileCreated(path: String) {
+ *         println("New file detected: $path")
+ *     }
+ *
+ *     override fun onChangePublished(path: String, isDeletion: Boolean, words: Set<String>?) {
+ *         if (isDeletion) {
+ *             println("Removed $path from index")
+ *         } else {
+ *             println("Indexed $path with ${words?.size} words")
+ *         }
+ *     }
+ * }
+ *
+ * val indexor = FileIndexor(observer = MyObserver())
+ * ```
  */
 interface FileIndexorObserver {
     /**

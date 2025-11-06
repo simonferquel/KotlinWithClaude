@@ -2,7 +2,26 @@ package org.simonfe.fileindexor
 
 import java.util.LinkedList
 
-class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
+/**
+ * A persistent hash trie data structure that supports efficient branching (copy-on-write).
+ *
+ * This data structure provides:
+ * - O(log n) lookup, insert, and delete operations
+ * - Efficient structural sharing between branches
+ * - Thread-safe reads from different branches
+ * - Copy-on-write semantics for modifications
+ *
+ * The trie uses a hash-based structure with up to 8 levels, where each level uses 4 bits
+ * of the key's hash code to determine the path through the trie.
+ *
+ * This is an internal implementation detail used by [Index] to maintain concurrent versions
+ * of the index state.
+ *
+ * @param K The type of keys maintained by this trie.
+ * @param V The type of mapped values.
+ * @param branchId An internal identifier for tracking which branch this trie belongs to.
+ */
+internal class BranchingHashtrie<K, V>(private val branchId: Int = 0) : Map<K, V> {
 
     private var hasBeenBranchedFrom = false
 
